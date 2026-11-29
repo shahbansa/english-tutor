@@ -1,8 +1,9 @@
 <!doctype html><html><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <style>
-*{box-sizing:border-box;margin:0}
-body{background:#0f1420;color:#e8ecf4;font-family:system-ui,sans-serif;height:100vh;display:flex;flex-direction:column;overflow:hidden}
+*{box-sizing:border-box;margin:0;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+input{-webkit-user-select:text;user-select:text}
+body{background:#0f1420;color:#e8ecf4;font-family:system-ui,sans-serif;height:100vh;height:100dvh;display:flex;flex-direction:column;overflow:hidden}
 #stage{position:relative;flex:1;min-height:0;background:radial-gradient(circle at 50% 35%,#1d2a4a,#0f1420)}
 #tutor{position:absolute;inset:0;width:100%;height:100%}
 #me{position:absolute;right:12px;top:12px;width:28%;max-width:130px;aspect-ratio:3/4;object-fit:cover;border-radius:12px;border:2px solid #ffffff33;transform:scaleX(-1);background:#000}
@@ -10,11 +11,11 @@ body{background:#0f1420;color:#e8ecf4;font-family:system-ui,sans-serif;height:10
 #cap{background:#0b0f19;padding:12px 16px;min-height:84px;max-height:30vh;overflow:auto;font-size:16px;line-height:1.4;border-top:1px solid #ffffff14}
 #cap small{display:block;opacity:.55;margin-bottom:4px}
 #bar{display:flex;gap:10px;padding:12px 16px calc(12px + env(safe-area-inset-bottom));background:#0b0f19}
-button{flex:1;border:0;border-radius:999px;padding:16px;font-size:16px;font-weight:600;color:#fff;background:#2f6bff}
+button{flex:1;min-width:0;border:0;border-radius:999px;padding:16px;font-size:16px;font-weight:600;color:#fff;background:#2f6bff}
 button.end{background:#e5484d;flex:0 0 auto;padding:16px 22px}
 button.talk{background:#1faa6b}
 button:disabled{opacity:.45}
-#setup{position:fixed;inset:0;background:#0f1420;display:flex;flex-direction:column;justify-content:center;gap:14px;padding:28px}
+#setup{position:fixed;inset:0;overflow:auto;z-index:10;background:#0f1420;display:flex;flex-direction:column;justify-content:center;gap:14px;padding:28px}
 #setup input,#setup select{padding:14px;border-radius:10px;border:1px solid #ffffff33;background:#161d2e;color:#fff;font-size:16px}
 #setup p{opacity:.7;font-size:13px}
 </style></head><body>
@@ -57,7 +58,7 @@ requestAnimationFrame(draw);
 function setState(s,label){state=s;$('status').textContent=label;$('talk').disabled=!(s==='idle')}
 function say(who,t){$('who').textContent=who;$('txt').textContent=t;$('cap').scrollTop=1e5}
 
-$('start').onclick=async()=>{
+$('start').onclick=()=>{
   const k=$('key').value.trim(); if(!k){alert('Enter your API key');return}
   Android.setKey(k);
   const lvl=$('lvl').value,topic=$('topic').value.trim();
@@ -65,7 +66,7 @@ $('start').onclick=async()=>{
 Rules: speak naturally in short turns (1-3 sentences, max ~40 words) because your reply is read aloud. No markdown, emojis or lists.
 Keep the conversation going by asking one question at a time. If the learner makes a mistake, gently give the corrected sentence once, then continue. Match vocabulary to their level. Occasionally teach one useful word or phrase.`;
   $('setup').style.display='none';inCall=true;
-  try{const s=await navigator.mediaDevices.getUserMedia({video:{facingMode:'user'},audio:false});$('me').srcObject=s}catch(e){}
+  try{navigator.mediaDevices.getUserMedia({video:{facingMode:'user'},audio:false}).then(s=>{$('me').srcObject=s}).catch(()=>{$('me').style.display='none'})}catch(e){$('me').style.display='none'}
   msgs=[{role:'user',content:'(The call just connected. Greet me and start.)'}];
   think();
 };
