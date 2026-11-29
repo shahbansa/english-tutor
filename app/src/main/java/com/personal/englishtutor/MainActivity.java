@@ -14,7 +14,7 @@ import java.net.*;
 import java.util.*;
 
 public class MainActivity extends Activity {
-    private static final String MODEL = "gemini-flash-latest";
+    private static final String[] MODELS = {"gemini-flash-latest", "gemini-flash-lite-latest", "gemini-2.5-flash", "gemini-2.5-flash-lite"};
     private WebView web;
     private TextToSpeech tts;
     private SpeechRecognizer rec;
@@ -93,18 +93,27 @@ public class MainActivity extends Activity {
                     body.put("systemInstruction", new JSONObject().put("parts", new JSONArray().put(new JSONObject().put("text", system))));
                     body.put("contents", contents);
                     body.put("generationConfig", new JSONObject().put("maxOutputTokens", 400));
-                    HttpURLConnection c = (HttpURLConnection) new URL("https://generativelanguage.googleapis.com/v1beta/models/" + MODEL + ":generateContent").openConnection();
-                    c.setRequestMethod("POST");
-                    c.setConnectTimeout(15000); c.setReadTimeout(60000);
-                    c.setRequestProperty("content-type", "application/json");
-                    c.setRequestProperty("x-goog-api-key", key);
-                    c.setDoOutput(true);
-                    try (OutputStream o = c.getOutputStream()) { o.write(body.toString().getBytes("UTF-8")); }
-                    int code = c.getResponseCode();
-                    InputStream in = code < 400 ? c.getInputStream() : c.getErrorStream();
-                    StringBuilder sb = new StringBuilder();
-                    try (BufferedReader r = new BufferedReader(new InputStreamReader(in, "UTF-8"))) {
-                        String ln; while ((ln = r.readLine()) != null) sb.append(ln);
+                    int code = 0; StringBuilder sb = new StringBuilder();
+                    outer:
+                    for (int attempt = 0; attempt < 2; attempt++) {
+                        for (String model : MODELS) {
+                            HttpURLConnection c = (HttpURLConnection) new URL("https://generativelanguage.googleapis.com/v1beta/models/" + model + ":generateContent").openConnection();
+                            c.setRequestMethod("POST");
+                            c.setConnectTimeout(15000); c.setReadTimeout(60000);
+                            c.setRequestProperty("content-type", "application/json");
+                            c.setRequestProperty("x-goog-api-key", key);
+                            c.setDoOutput(true);
+                            try (OutputStream o = c.getOutputStream()) { o.write(body.toString().getBytes("UTF-8")); }
+                            code = c.getResponseCode();
+                            InputStream in = code < 400 ? c.getInputStream() : c.getErrorStream();
+                            sb = new StringBuilder();
+                            try (BufferedReader r = new BufferedReader(new InputStreamReader(in, "UTF-8"))) {
+                                String ln; while ((ln = r.readLine()) != null) sb.append(ln);
+                            }
+                            if (code < 400) break outer;
+                            if (code == 400 || code == 401 || code == 403) break outer; // bad key/request: don't retry
+                        }
+                        Thread.sleep(2500);
                     }
                     if (code >= 400) { js("onError(" + JSONObject.quote("API " + code + ": " + sb) + ")"); return; }
                     String text = new JSONObject(sb.toString()).getJSONArray("candidates").getJSONObject(0)
