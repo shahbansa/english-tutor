@@ -1,0 +1,85 @@
+<!doctype html><html><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<style>
+*{box-sizing:border-box;margin:0}
+body{background:#0f1420;color:#e8ecf4;font-family:system-ui,sans-serif;height:100vh;display:flex;flex-direction:column;overflow:hidden}
+#stage{position:relative;flex:1;min-height:0;background:radial-gradient(circle at 50% 35%,#1d2a4a,#0f1420)}
+#tutor{position:absolute;inset:0;width:100%;height:100%}
+#me{position:absolute;right:12px;top:12px;width:28%;max-width:130px;aspect-ratio:3/4;object-fit:cover;border-radius:12px;border:2px solid #ffffff33;transform:scaleX(-1);background:#000}
+#status{position:absolute;left:0;right:0;top:12px;text-align:center;font-size:13px;opacity:.8}
+#cap{background:#0b0f19;padding:12px 16px;min-height:84px;max-height:30vh;overflow:auto;font-size:16px;line-height:1.4;border-top:1px solid #ffffff14}
+#cap small{display:block;opacity:.55;margin-bottom:4px}
+#bar{display:flex;gap:10px;padding:12px 16px calc(12px + env(safe-area-inset-bottom));background:#0b0f19}
+button{flex:1;border:0;border-radius:999px;padding:16px;font-size:16px;font-weight:600;color:#fff;background:#2f6bff}
+button.end{background:#e5484d;flex:0 0 auto;padding:16px 22px}
+button.talk{background:#1faa6b}
+button:disabled{opacity:.45}
+#setup{position:fixed;inset:0;background:#0f1420;display:flex;flex-direction:column;justify-content:center;gap:14px;padding:28px}
+#setup input,#setup select{padding:14px;border-radius:10px;border:1px solid #ffffff33;background:#161d2e;color:#fff;font-size:16px}
+#setup p{opacity:.7;font-size:13px}
+</style></head><body>
+<div id="setup">
+  <h2>English Tutor</h2>
+  <p>Anthropic API key (stored only on this phone):</p>
+  <input id="key" type="password" placeholder="sk-ant-...">
+  <p>Your level:</p>
+  <select id="lvl"><option>Beginner (A1-A2)</option><option selected>Intermediate (B1-B2)</option><option>Advanced (C1-C2)</option></select>
+  <p>Topic (optional):</p>
+  <input id="topic" placeholder="e.g. job interview, travel, daily life">
+  <button id="start">Start video call</button>
+</div>
+<div id="stage"><canvas id="tutor"></canvas><video id="me" autoplay muted playsinline></video><div id="status">Connecting…</div></div>
+<div id="cap"><small id="who">Tutor</small><span id="txt"></span></div>
+<div id="bar"><button class="talk" id="talk" disabled>🎤 Tap to speak</button><button class="end" id="end">End</button></div>
+<script>
+const $=id=>document.getElementById(id);
+let msgs=[],state='idle',system='',mouth=0,t0=0,inCall=false;
+$('key').value=Android.getKey();
+const cv=$('tutor'),ctx=cv.getContext('2d');
+function fit(){cv.width=cv.clientWidth*devicePixelRatio;cv.height=cv.clientHeight*devicePixelRatio}
+addEventListener('resize',fit);fit();
+function draw(ts){
+  const w=cv.width,h=cv.height,cx=w/2,cy=h*.46,r=Math.min(w,h)*.22;
+  ctx.clearRect(0,0,w,h);
+  const bob=Math.sin(ts/900)*r*.02;
+  ctx.fillStyle='#f2c9a0';ctx.beginPath();ctx.arc(cx,cy+bob,r,0,7);ctx.fill();
+  ctx.fillStyle='#3b2a20';ctx.beginPath();ctx.arc(cx,cy+bob-r*.15,r*1.04,Math.PI,0);ctx.fill();
+  const blink=(ts%4000<150)?.1:1;
+  ctx.fillStyle='#222';
+  for(const dx of[-.38,.38]){ctx.beginPath();ctx.ellipse(cx+dx*r,cy+bob-r*.05,r*.07,r*.09*blink,0,0,7);ctx.fill()}
+  const open=state==='speaking'?(Math.abs(Math.sin(ts/90))*.6+.1):0.05;
+  ctx.fillStyle='#7a2230';ctx.beginPath();ctx.ellipse(cx,cy+bob+r*.45,r*.22,r*.3*open+2,0,0,7);ctx.fill();
+  if(state==='listening'){ctx.strokeStyle='#1faa6b';ctx.lineWidth=6;ctx.beginPath();ctx.arc(cx,cy+bob,r*1.15+Math.sin(ts/200)*5,0,7);ctx.stroke()}
+  ctx.fillStyle='#2f6bff';ctx.fillRect(cx-r*.9,cy+r*1.1,r*1.8,r*1.2);
+  requestAnimationFrame(draw)}
+requestAnimationFrame(draw);
+
+function setState(s,label){state=s;$('status').textContent=label;$('talk').disabled=!(s==='idle')}
+function say(who,t){$('who').textContent=who;$('txt').textContent=t;$('cap').scrollTop=1e5}
+
+$('start').onclick=async()=>{
+  const k=$('key').value.trim(); if(!k){alert('Enter your API key');return}
+  Android.setKey(k);
+  const lvl=$('lvl').value,topic=$('topic').value.trim();
+  system=`You are Emma, a friendly, patient English tutor on a live video call with a learner at level: ${lvl}. ${topic?'Conversation topic: '+topic+'.':''}
+Rules: speak naturally in short turns (1-3 sentences, max ~40 words) because your reply is read aloud. No markdown, emojis or lists.
+Keep the conversation going by asking one question at a time. If the learner makes a mistake, gently give the corrected sentence once, then continue. Match vocabulary to their level. Occasionally teach one useful word or phrase.`;
+  $('setup').style.display='none';inCall=true;
+  try{const s=await navigator.mediaDevices.getUserMedia({video:{facingMode:'user'},audio:false});$('me').srcObject=s}catch(e){}
+  msgs=[{role:'user',content:'(The call just connected. Greet me and start.)'}];
+  think();
+};
+function think(){setState('thinking','Emma is thinking…');Android.ask(system,JSON.stringify(msgs))}
+function onReply(t){msgs.push({role:'assistant',content:t});say('Emma',t);setState('speaking','Emma is speaking…');Android.speak(t)}
+function onSpeakStart(){} function onSpeakEnd(){if(inCall)setState('idle','Your turn')}
+function onError(e){say('Error',e);setState('idle','Error — tap to retry')}
+$('talk').onclick=()=>{setState('listening','Listening…');Android.listen()};
+function onListening(){} 
+function onHeard(t){
+  if(!t){setState('idle','Didn\'t catch that — tap to speak');return}
+  say('You',t);msgs.push({role:'user',content:t});
+  if(msgs.length>30)msgs=msgs.slice(-24);
+  think();
+}
+$('end').onclick=()=>{inCall=false;Android.stopSpeak();const s=$('me').srcObject;s&&s.getTracks().forEach(x=>x.stop());$('me').srcObject=null;msgs=[];$('setup').style.display='flex'};
+</script></body></html>

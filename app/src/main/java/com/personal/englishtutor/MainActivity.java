@@ -1,0 +1,119 @@
+package com.personal.englishtutor;
+
+import android.Manifest;
+import android.app.Activity;
+import android.content.*;
+import android.content.pm.PackageManager;
+import android.os.*;
+import android.speech.*;
+import android.speech.tts.TextToSpeech;
+import android.webkit.*;
+import org.json.*;
+import java.io.*;
+import java.net.*;
+import java.util.*;
+
+public class MainActivity extends Activity {
+    private static final String MODEL = "claude-sonnet-5-5";
+    private WebView web;
+    private TextToSpeech tts;
+    private SpeechRecognizer rec;
+    private boolean ttsReady = false;
+    private final Handler ui = new Handler(Looper.getMainLooper());
+
+    @Override protected void onCreate(Bundle b) {
+        super.onCreate(b);
+        requestPermissions(new String[]{Manifest.permission.CAMERA, Manifest.permission.RECORD_AUDIO}, 1);
+        tts = new TextToSpeech(this, st -> { if (st == TextToSpeech.SUCCESS) { tts.setLanguage(Locale.US); ttsReady = true; } });
+        web = new WebView(this);
+        WebSettings s = web.getSettings();
+        s.setJavaScriptEnabled(true);
+        s.setMediaPlaybackRequiresUserGesture(false);
+        s.setDomStorageEnabled(true);
+        web.setWebChromeClient(new WebChromeClient() {
+            @Override public void onPermissionRequest(PermissionRequest r) { ui.post(() -> r.grant(r.getResources())); }
+        });
+        web.addJavascriptInterface(new Bridge(), "Android");
+        setContentView(web);
+        web.loadUrl("file:///android_asset/index.html");
+    }
+
+    private void js(String code) { ui.post(() -> web.evaluateJavascript(code, null)); }
+
+    class Bridge {
+        SharedPreferences sp() { return getSharedPreferences("p", MODE_PRIVATE); }
+        @JavascriptInterface public String getKey() { return sp().getString("k", ""); }
+        @JavascriptInterface public void setKey(String k) { sp().edit().putString("k", k.trim()).apply(); }
+
+        @JavascriptInterface public void speak(String text) {
+            if (!ttsReady) { js("onSpeakEnd()"); return; }
+            tts.setOnUtteranceProgressListener(new android.speech.tts.UtteranceProgressListener() {
+                public void onStart(String id) { js("onSpeakStart()"); }
+                public void onDone(String id) { js("onSpeakEnd()"); }
+                public void onError(String id) { js("onSpeakEnd()"); }
+            });
+            tts.speak(text, TextToSpeech.QUEUE_FLUSH, null, "u");
+        }
+        @JavascriptInterface public void stopSpeak() { tts.stop(); }
+
+        @JavascriptInterface public void listen() {
+            ui.post(() -> {
+                if (rec != null) rec.destroy();
+                rec = SpeechRecognizer.createSpeechRecognizer(MainActivity.this);
+                rec.setRecognitionListener(new RecognitionListener() {
+                    public void onResults(Bundle r) {
+                        ArrayList<String> l = r.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
+                        js("onHeard(" + JSONObject.quote(l == null || l.isEmpty() ? "" : l.get(0)) + ")");
+                    }
+                    public void onError(int e) { js("onHeard('')"); }
+                    public void onReadyForSpeech(Bundle p) { js("onListening()"); }
+                    public void onBeginningOfSpeech() {} public void onRmsChanged(float v) {}
+                    public void onBufferReceived(byte[] b) {} public void onEndOfSpeech() {}
+                    public void onPartialResults(Bundle p) {} public void onEvent(int t, Bundle p) {}
+                });
+                Intent i = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
+                i.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
+                i.putExtra(RecognizerIntent.EXTRA_LANGUAGE, "en-US");
+                rec.startListening(i);
+            });
+        }
+
+        /** messagesJson: [{"role":"user","content":"..."},...]  -> calls onReply(text) or onError(msg) */
+        @JavascriptInterface public void ask(String system, String messagesJson) {
+            final String key = getKey();
+            new Thread(() -> {
+                try {
+                    JSONObject body = new JSONObject();
+                    body.put("model", MODEL);
+                    body.put("max_tokens", 400);
+                    body.put("system", system);
+                    body.put("messages", new JSONArray(messagesJson));
+                    HttpURLConnection c = (HttpURLConnection) new URL("https://api.anthropic.com/v1/messages").openConnection();
+                    c.setRequestMethod("POST");
+                    c.setConnectTimeout(15000); c.setReadTimeout(60000);
+                    c.setRequestProperty("content-type", "application/json");
+                    c.setRequestProperty("x-api-key", key);
+                    c.setRequestProperty("anthropic-version", "2023-06-01");
+                    c.setDoOutput(true);
+                    try (OutputStream o = c.getOutputStream()) { o.write(body.toString().getBytes("UTF-8")); }
+                    int code = c.getResponseCode();
+                    InputStream in = code < 400 ? c.getInputStream() : c.getErrorStream();
+                    StringBuilder sb = new StringBuilder();
+                    try (BufferedReader r = new BufferedReader(new InputStreamReader(in, "UTF-8"))) {
+                        String ln; while ((ln = r.readLine()) != null) sb.append(ln);
+                    }
+                    if (code >= 400) { js("onError(" + JSONObject.quote("API " + code + ": " + sb) + ")"); return; }
+                    JSONObject res = new JSONObject(sb.toString());
+                    String text = res.getJSONArray("content").getJSONObject(0).getString("text");
+                    js("onReply(" + JSONObject.quote(text) + ")");
+                } catch (Exception e) { js("onError(" + JSONObject.quote(String.valueOf(e)) + ")"); }
+            }).start();
+        }
+    }
+
+    @Override protected void onDestroy() {
+        super.onDestroy();
+        if (rec != null) rec.destroy();
+        if (tts != null) tts.shutdown();
+    }
+}
