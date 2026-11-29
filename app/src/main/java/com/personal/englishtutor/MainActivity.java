@@ -14,7 +14,7 @@ import java.net.*;
 import java.util.*;
 
 public class MainActivity extends Activity {
-    private static final String MODEL = "claude-sonnet-5-5";
+    private static final String MODEL = "gemini-flash-latest";
     private WebView web;
     private TextToSpeech tts;
     private SpeechRecognizer rec;
@@ -78,22 +78,26 @@ public class MainActivity extends Activity {
             });
         }
 
-        /** messagesJson: [{"role":"user","content":"..."},...]  -> calls onReply(text) or onError(msg) */
         @JavascriptInterface public void ask(String system, String messagesJson) {
             final String key = getKey();
             new Thread(() -> {
                 try {
+                    JSONArray in0 = new JSONArray(messagesJson), contents = new JSONArray();
+                    for (int i = 0; i < in0.length(); i++) {
+                        JSONObject m = in0.getJSONObject(i);
+                        contents.put(new JSONObject()
+                            .put("role", m.getString("role").equals("assistant") ? "model" : "user")
+                            .put("parts", new JSONArray().put(new JSONObject().put("text", m.getString("content")))));
+                    }
                     JSONObject body = new JSONObject();
-                    body.put("model", MODEL);
-                    body.put("max_tokens", 400);
-                    body.put("system", system);
-                    body.put("messages", new JSONArray(messagesJson));
-                    HttpURLConnection c = (HttpURLConnection) new URL("https://api.anthropic.com/v1/messages").openConnection();
+                    body.put("systemInstruction", new JSONObject().put("parts", new JSONArray().put(new JSONObject().put("text", system))));
+                    body.put("contents", contents);
+                    body.put("generationConfig", new JSONObject().put("maxOutputTokens", 400));
+                    HttpURLConnection c = (HttpURLConnection) new URL("https://generativelanguage.googleapis.com/v1beta/models/" + MODEL + ":generateContent").openConnection();
                     c.setRequestMethod("POST");
                     c.setConnectTimeout(15000); c.setReadTimeout(60000);
                     c.setRequestProperty("content-type", "application/json");
-                    c.setRequestProperty("x-api-key", key);
-                    c.setRequestProperty("anthropic-version", "2023-06-01");
+                    c.setRequestProperty("x-goog-api-key", key);
                     c.setDoOutput(true);
                     try (OutputStream o = c.getOutputStream()) { o.write(body.toString().getBytes("UTF-8")); }
                     int code = c.getResponseCode();
@@ -103,8 +107,8 @@ public class MainActivity extends Activity {
                         String ln; while ((ln = r.readLine()) != null) sb.append(ln);
                     }
                     if (code >= 400) { js("onError(" + JSONObject.quote("API " + code + ": " + sb) + ")"); return; }
-                    JSONObject res = new JSONObject(sb.toString());
-                    String text = res.getJSONArray("content").getJSONObject(0).getString("text");
+                    String text = new JSONObject(sb.toString()).getJSONArray("candidates").getJSONObject(0)
+                        .getJSONObject("content").getJSONArray("parts").getJSONObject(0).getString("text");
                     js("onReply(" + JSONObject.quote(text) + ")");
                 } catch (Exception e) { js("onError(" + JSONObject.quote(String.valueOf(e)) + ")"); }
             }).start();
